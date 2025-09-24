@@ -1,0 +1,392 @@
+import React, { useMemo, useRef, useState, useEffect } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import { Download, Sparkles, Image as ImageIcon, Wand2, Upload as UploadIcon, ChevronDown, X } from "lucide-react";
+
+/**
+ * Seller Hub – Media → "Generate a Thumbnail with AI"
+ * - Generated 9:16 thumbnail appears under the button
+ * - Background: upload-only (no AI bg gen)
+ * - Stickers with special shapes (text centered inside shapes):
+ *    • $1 STARTS → Starburst
+ *    • SUDDEN DEATH → Triangle
+ *    • FLASH SALES → Circle
+ *   Stickers are vertically staggered and clamped in-frame even when all selected.
+ * - Category pill: LEFT-aligned with plain text (no dot/logo), vertically centered within pill.
+ * - Brand pills: ALWAYS remain on a single horizontal row; auto-shrink font size to fit.
+ */
+
+export default function SellerHubMediaThumbnailSection({
+  onSaveToMedia,
+}: {
+  onSaveToMedia?: (dataUrl: string) => Promise<void> | void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [latestDataUrl, setLatestDataUrl] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [savedMsg, setSavedMsg] = useState<string | null>(null);
+
+  async function handleSave() {
+    if (!latestDataUrl || !onSaveToMedia) return;
+    setSaving(true); setSavedMsg(null);
+    try { await onSaveToMedia(latestDataUrl); setSavedMsg("Saved to Media ✓"); }
+    catch { setSavedMsg("Save failed. Try again."); }
+    finally { setSaving(false); setTimeout(()=>setSavedMsg(null), 2500); }
+  }
+
+  return (
+    <div className="w-full">
+      {/* Header row with the open/close button */}
+      <div className="flex items-center justify-between mb-3">
+        <div className="text-[15px] font-medium text-gray-900">Media</div>
+        <button
+          onClick={() => setOpen(v=>!v)}
+          className="inline-flex items-center gap-2 rounded-xl border px-4 py-2 bg-white hover:bg-gray-50"
+        >
+          <Sparkles className="w-4 h-4"/>
+          Generate a Thumbnail with AI
+          <ChevronDown className={`w-4 h-4 transition-transform ${open ? 'rotate-180' : ''}`}/>
+        </button>
+      </div>
+
+      {/* Latest generated preview under the button */}
+      <div className="rounded-lg border bg-white p-4 mb-4">
+        {latestDataUrl ? (
+          <div className="flex items-center gap-4">
+            <div className="w-[180px] aspect-[9/16] rounded-lg overflow-hidden bg-gray-100">
+              <img src={latestDataUrl} alt="Generated thumbnail" className="w-full h-full object-cover"/>
+            </div>
+            <div className="flex items-center gap-2">
+              <a download="thumbnail.png" href={latestDataUrl} className="inline-flex items-center gap-2 rounded-xl border px-3 py-2">
+                <Download className="w-4 h-4"/>Download PNG
+              </a>
+              {onSaveToMedia && (
+                <button onClick={handleSave} disabled={saving} className="inline-flex items-center gap-2 rounded-xl bg-black text-white px-3 py-2">
+                  {saving ? 'Saving…' : 'Save to Media'}
+                </button>
+              )}
+              {savedMsg && <span className="text-xs text-gray-600 ml-2">{savedMsg}</span>}
+            </div>
+          </div>
+        ) : (
+          <div className="text-sm text-gray-500">No thumbnail yet — click “Generate a Thumbnail with AI” to open the builder.</div>
+        )}
+      </div>
+
+      {/* Collapsible builder */}
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto' }}
+            exit={{ opacity: 0, height: 0 }}
+            className="overflow-hidden"
+          >
+            <WhatnotThumbnailMaker onExport={(dataUrl)=> setLatestDataUrl(dataUrl)} />
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+// ========================
+// Utilities
+// ========================
+function pick<T>(arr: T[]): T { return arr[Math.floor(Math.random() * arr.length)]; }
+
+function generateClickbait({ category, title, brands }: { category: string; title: string; brands: string[]; }) {
+  const main = title?.trim(); const b1 = brands[0] || "Top Brands"; const b2 = brands[1];
+  const patterns = [
+    `🔥 ${category} Mega Drop: ${b1}${b2 ? " + " + b2 : ""}!`,
+    `${b1} ${category} Blowout — ${main || "Don’t Miss This!"}`,
+    `⚡️ Live ${category}: ${b1}${b2 ? " & " + b2 : ""} Steals`,
+    `ONLY TODAY: ${b1} ${category} Deals ${b2 ? " + " + b2 : ""} 🔥`,
+    `${main || b1 + " Spotlight"} — Hottest ${category} Finds!`,
+  ];
+  return pick(patterns);
+}
+
+const STICKER_PRESETS = ["$1 STARTS", "SUDDEN DEATH", "FLASH SALES"] as const;
+export function addUniqueSticker(list: string[], text: string, limit = 12): string[] {
+  const t = (text || '').trim(); if (!t) return list;
+  const up = t.toUpperCase(); if (list.includes(up)) return list;
+  const next = [...list, up]; return next.slice(0, limit);
+}
+
+function wrapText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, maxWidth: number, lineHeight: number) {
+  const words = text.split(' '); let line = ''; const lines: string[] = [];
+  for (let n = 0; n < words.length; n++) { const testLine = line + words[n] + ' '; const testWidth = ctx.measureText(testLine).width; if (testWidth > maxWidth && n > 0) { lines.push(line.trim()); line = words[n] + ' '; } else { line = testLine; } }
+  lines.push(line.trim()); lines.forEach((l, i) => ctx.fillText(l, x, y + i * lineHeight));
+}
+
+function wrapCentered(ctx: CanvasRenderingContext2D, text: string, cx: number, cy: number, maxWidth: number, lineHeight: number) {
+  // Center a multiline block around (cx, cy)
+  const words = text.split(' '); let line = ''; const lines: string[] = [];
+  for (let n = 0; n < words.length; n++) { const test = line + words[n] + ' '; if (ctx.measureText(test).width > maxWidth && n > 0) { lines.push(line.trim()); line = words[n] + ' '; } else { line = test; } }
+  lines.push(line.trim());
+  const totalH = lineHeight * lines.length;
+  const startY = cy - totalH/2 + lineHeight/2;
+  lines.forEach((l, i) => ctx.fillText(l, cx, startY + i * lineHeight));
+}
+
+function drawCoverImage(ctx: CanvasRenderingContext2D, img: HTMLImageElement, W: number, H: number) {
+  const iw = img.width, ih = img.height; const ir = iw/ih; const cr = W/H; let dw = W, dh = H, dx = 0, dy = 0;
+  if (ir > cr) { dh = H; dw = H * ir; dx = (W - dw) / 2; dy = 0; } else { dw = W; dh = W / ir; dx = 0; dy = (H - dh) / 2; }
+  (ctx as any).imageSmoothingEnabled = true; ctx.drawImage(img, dx, dy, dw, dh);
+}
+
+function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); ctx.fill(); }
+function drawSparkle(ctx: CanvasRenderingContext2D, x: number, y: number, color: string) { ctx.save(); ctx.translate(x, y); ctx.fillStyle = color; ctx.beginPath(); for (let i = 0; i < 8; i++) { const angle = (Math.PI / 4) * i; const len = i % 2 === 0 ? 20 : 10; ctx.moveTo(0, 0); ctx.lineTo(Math.cos(angle) * len, Math.sin(angle) * len); } ctx.lineWidth = 3; ctx.strokeStyle = color; ctx.stroke(); ctx.restore(); }
+function drawBurst(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, fill: string, textColor: string, label: string) { ctx.save(); ctx.translate(x, y); ctx.beginPath(); for (let i = 0; i < 24; i++) { const angle = (i / 24) * Math.PI * 2; const radius = i % 2 === 0 ? r : r * 0.82; ctx.lineTo(Math.cos(angle) * radius, Math.sin(angle) * radius); } ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); ctx.fillStyle = textColor; ctx.font = "900 48px Inter, ui-sans-serif, system-ui"; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; wrapCentered(ctx, label, 0, 0, r * 1.7, 52); ctx.restore(); }
+
+// ========================
+// Main Builder
+// ========================
+function WhatnotThumbnailMaker({
+  aspectWidth = 1080,
+  aspectHeight = 1920,
+  onExport,
+}: { aspectWidth?: number; aspectHeight?: number; onExport?: (dataUrl: string) => void; }) {
+  const [category, setCategory] = useState("Sneakers");
+  const [title, setTitle] = useState("");
+  const [brandsInput, setBrandsInput] = useState("");
+  const [primary, setPrimary] = useState("#0B0B0F");
+  const [accent, setAccent] = useState("#FFCC00");
+  const [accent2, setAccent2] = useState("#FF3B30");
+  const [autoHeadline, setAutoHeadline] = useState("");
+  const [bgDataUrl, setBgDataUrl] = useState<string | null>(null);
+  const [bgImage, setBgImage] = useState<HTMLImageElement | null>(null);
+  const [bgDimOverlay, setBgDimOverlay] = useState<number>(0.35);
+  const [stickers, setStickers] = useState<string[]>(["$1 STARTS"]);
+  const [customSticker, setCustomSticker] = useState("");
+
+  const brands = useMemo(() => brandsInput.split(',').map(b => b.trim()).filter(Boolean), [brandsInput]);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => { setAutoHeadline(generateClickbait({ category, title, brands })); }, [category, title, brandsInput]);
+  useEffect(() => { if (!bgDataUrl) { setBgImage(null); return; } const img = new Image(); img.crossOrigin='anonymous'; img.onload=()=>setBgImage(img); img.src = bgDataUrl; }, [bgDataUrl]);
+
+  // Draw
+  useEffect(() => {
+    const canvas = canvasRef.current; if (!canvas) return; canvas.width = aspectWidth; canvas.height = aspectHeight; const ctx = canvas.getContext('2d'); if (!ctx) return;
+
+    // Background
+    if (bgImage) { drawCoverImage(ctx, bgImage, aspectWidth, aspectHeight); if (bgDimOverlay>0){ ctx.fillStyle = `rgba(0,0,0,${bgDimOverlay})`; ctx.fillRect(0,0,aspectWidth,aspectHeight);} }
+    else { const g = ctx.createLinearGradient(0,0,aspectWidth,aspectHeight); g.addColorStop(0, primary); g.addColorStop(1, accent); ctx.fillStyle=g; ctx.fillRect(0,0,aspectWidth,aspectHeight); }
+
+    // Soft glow accent
+    ctx.globalAlpha=.25; ctx.fillStyle=accent2; ctx.beginPath(); ctx.ellipse(aspectWidth*.78, aspectHeight*.22, 260, 180, Math.PI/6, 0, Math.PI*2); ctx.fill(); ctx.globalAlpha=1;
+
+    // Category pill (left-aligned, plain text only)
+    const pillH=72; const pillY=36; const text = category.toUpperCase(); ctx.font = "500 48px Inter, ui-sans-serif, system-ui";
+    const pillW = ctx.measureText(text).width + 44 + 44; const pillX=36;
+    ctx.fillStyle = "rgba(0,0,0,0.35)"; roundRect(ctx, pillX+4, pillY+4, pillW, pillH, 24);
+    ctx.fillStyle = accent2; roundRect(ctx, pillX, pillY, pillW, pillH, 24);
+    const midY = pillY + pillH/2; ctx.fillStyle = "#fff"; ctx.textAlign='left'; ctx.textBaseline='middle'; ctx.fillText(text, pillX+36, midY + 1);
+
+    // Headline
+    const headline=(title?.trim().length?title:autoHeadline).toUpperCase();
+    ctx.font="900 118px Inter, ui-sans-serif, system-ui"; ctx.fillStyle="#fff"; ctx.shadowColor="rgba(0,0,0,.6)"; ctx.shadowBlur=18; ctx.shadowOffsetX=0; ctx.shadowOffsetY=10; wrapText(ctx, headline, 40, 360, aspectWidth-80, 118); ctx.shadowBlur=0; ctx.shadowOffsetX=0; ctx.shadowOffsetY=0;
+
+    // Stickers — starburst / triangle / circle. Stagger heights, clamp within frame; center text.
+    const margin = 40; const clamp = (v:number, min:number, max:number) => Math.max(min, Math.min(max, v));
+    const hasStar = stickers.some(s=>s.toUpperCase()==='$1 STARTS');
+    const hasSudden = stickers.some(s=>s.toUpperCase()==='SUDDEN DEATH');
+    const hasFlash = stickers.some(s=>s.toUpperCase()==='FLASH SALES');
+
+    if (hasStar) {
+      const x = clamp(aspectWidth*0.22, margin, aspectWidth-margin);
+      const y = clamp(aspectHeight*0.58, margin, aspectHeight-margin);
+      const r = Math.min(170, aspectWidth*0.18);
+      drawBurst(ctx, x, y, r, accent2, '#fff', '$1 STARTS');
+    }
+
+    if (hasSudden) {
+      const x = clamp(aspectWidth*0.78, margin, aspectWidth-margin);
+      const y = clamp(aspectHeight*0.50, margin, aspectHeight-margin);
+      const size = Math.min(260, aspectWidth*0.32); const h = size * Math.sqrt(3)/2;
+      ctx.save(); ctx.beginPath(); ctx.moveTo(x, y - h/2); ctx.lineTo(x - size/2, y + h/2); ctx.lineTo(x + size/2, y + h/2); ctx.closePath();
+      ctx.fillStyle = accent2; ctx.shadowColor='rgba(0,0,0,0.35)'; ctx.shadowBlur=12; ctx.fill(); ctx.shadowBlur=0;
+      ctx.fillStyle='#fff'; ctx.font = "900 42px Inter, ui-sans-serif, system-ui"; ctx.textAlign='center'; ctx.textBaseline='middle';
+      wrapCentered(ctx, 'SUDDEN DEATH', x, y + 4, size*0.9, 44);
+      ctx.restore();
+    }
+
+    if (hasFlash) {
+      const x = clamp(aspectWidth*0.72, margin, aspectWidth-margin);
+      const y = clamp(aspectHeight*0.70, margin, aspectHeight-margin);
+      const r = Math.min(120, aspectWidth*0.12);
+      ctx.save(); ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI*2); ctx.fillStyle=accent2; ctx.shadowColor='rgba(0,0,0,0.35)'; ctx.shadowBlur=12; ctx.fill(); ctx.shadowBlur=0;
+      ctx.fillStyle='#fff'; ctx.font = "900 42px Inter, ui-sans-serif, system-ui"; ctx.textAlign='center'; ctx.textBaseline='middle';
+      wrapCentered(ctx, 'FLASH SALES', x, y + 2, r*1.8, 44);
+      ctx.restore();
+    }
+
+    // Custom stickers → pills near bottom-left (centered text)
+    const others = stickers.filter(s => !['$1 STARTS','SUDDEN DEATH','FLASH SALES'].includes(s.toUpperCase()));
+    let px = margin, py = aspectHeight - 220; const ph = 80; const pr = 20;
+    ctx.font = "800 44px Inter, ui-sans-serif, system-ui"; ctx.textAlign='center'; ctx.textBaseline='middle';
+    others.slice(0,4).forEach(label=>{
+      const t = label.toUpperCase(); const w = Math.min(ctx.measureText(t).width + 88, aspectWidth - margin*2);
+      ctx.fillStyle = 'rgba(0,0,0,0.35)'; roundRect(ctx, px+4, py+4, w, ph, pr);
+      ctx.fillStyle = accent2; roundRect(ctx, px, py, w, ph, pr);
+      ctx.fillStyle = '#fff'; ctx.fillText(t, px + w/2, py + ph/2 + 2);
+      px += w + 24; if (px > aspectWidth - margin - 60) { px = margin; py += ph + 16; }
+    });
+
+    // Brand pills — single horizontal row; auto-fit font size
+    const availW = aspectWidth - margin*2; const gap = 20; let baseFont = 40; const minFont = 18;
+    const measureTotal = (fontSize:number) => {
+      ctx.font = `bold ${fontSize}px Inter, ui-sans-serif, system-ui`;
+      const widths = brands.map(b => ctx.measureText(b.toUpperCase()).width + 32);
+      const total = widths.reduce((a,b)=>a+b, 0) + Math.max(0, (brands.length-1))*gap;
+      return { total, widths };
+    };
+    let widths:number[] = []; let total=0; let f = baseFont;
+    if (brands.length>0) {
+      ({total, widths} = measureTotal(f));
+      while (total > availW && f > minFont) { f -= 1; ({total, widths} = measureTotal(f)); }
+      ctx.font = `bold ${f}px Inter, ui-sans-serif, system-ui`;
+      let x = margin; const y = aspectHeight - 110; const h = Math.round(f*1.6);
+      brands.forEach((b, i) => {
+        const label = b.toUpperCase(); const w = Math.min(widths[i], availW - (brands.length-1-i)*gap - (x - margin));
+        ctx.fillStyle = "rgba(0,0,0,0.35)"; roundRect(ctx, x+4, y+4, w, h, 14);
+        ctx.fillStyle = accent; roundRect(ctx, x, y, w, h, 14);
+        ctx.fillStyle = "#0B0B0F"; ctx.textAlign='left'; ctx.textBaseline='alphabetic'; ctx.fillText(label, x + 16, y + Math.round(h*0.72));
+        x += w + gap;
+      });
+    }
+
+    // Decorative sparkles
+    drawSparkle(ctx, aspectWidth-160, 200, '#fff');
+    drawSparkle(ctx, aspectWidth-220, 280, '#fff');
+
+  }, [aspectWidth, aspectHeight, category, title, brands, primary, accent, accent2, autoHeadline, bgImage, bgDimOverlay, stickers]);
+
+  // Export hook – keep preview in sync
+  useEffect(()=>{ const id = setTimeout(()=>{ if(canvasRef.current) { const dataUrl = canvasRef.current.toDataURL('image/png'); onExport?.(dataUrl); } }, 120); return ()=>clearTimeout(id); });
+
+  // Handlers
+  function onUploadBg(e: React.ChangeEvent<HTMLInputElement>) { const file = e.target.files?.[0]; if (!file) return; const reader = new FileReader(); reader.onload = () => setBgDataUrl(reader.result as string); reader.readAsDataURL(file); }
+  function addSticker(text: string) { setStickers(prev => addUniqueSticker(prev, text)); setCustomSticker(""); }
+  function removeSticker(text: string) { setStickers(prev => prev.filter(s => s !== text)); }
+
+  return (
+    <div className="w-full grid grid-cols-1 xl:grid-cols-[420px_minmax(0,1fr)] gap-6 p-4 bg-white rounded-lg border">
+      {/* Controls */}
+      <motion.div initial={{opacity:0, y:8}} animate={{opacity:1, y:0}} className="space-y-4">
+        <div className="text-[15px] font-semibold">Thumbnail Builder</div>
+
+        <div className="grid gap-3">
+          <label className="text-xs font-medium text-gray-600">Category</label>
+          <select value={category} onChange={(e)=>setCategory(e.target.value)} className="rounded-xl border p-2">
+            {['Sneakers','Trading Cards','Collectibles','Comics','Toys','Fashion','Electronics','Beauty','Handbags','Vintage'].map(c=>
+              <option key={c}>{c}</option>
+            )}
+          </select>
+        </div>
+
+        <div className="grid gap-3">
+          <label className="text-xs font-medium text-gray-600">Show Title (optional)</label>
+          <input value={title} onChange={(e)=>setTitle(e.target.value)} placeholder="e.g., Friday Heat: PSA 10s & More" className="rounded-xl border p-2"/>
+        </div>
+
+        <div className="grid gap-3">
+          <label className="text-xs font-medium text-gray-600">Brands (comma-separated)</label>
+          <input value={brandsInput} onChange={(e)=>setBrandsInput(e.target.value)} placeholder="e.g., Nike, Jordan, Supreme" className="rounded-xl border p-2"/>
+        </div>
+
+        {/* Background – upload only */}
+        <div className="grid gap-2">
+          <label className="text-xs font-medium text-gray-600">Background</label>
+          <div className="flex flex-wrap gap-3 items-center">
+            <label className="inline-flex items-center gap-2 rounded-xl border px-3 py-2 cursor-pointer">
+              <UploadIcon className="w-4 h-4"/> Upload
+              <input type="file" accept="image/*" onChange={onUploadBg} className="hidden"/>
+            </label>
+            <button onClick={()=>{setBgDataUrl(null);}} className="rounded-xl border px-3 py-2">Clear</button>
+          </div>
+          <div className="flex items-center gap-2 text-xs text-gray-600">
+            <span>Dim overlay</span>
+            <input type="range" min={0} max={0.7} step={0.05} value={bgDimOverlay} onChange={e=>setBgDimOverlay(parseFloat(e.target.value))} />
+          </div>
+        </div>
+
+        {/* Stickers */}
+        <div className="grid gap-2">
+          <label className="text-xs font-medium text-gray-600">Stickers</label>
+          <div className="flex flex-wrap gap-2">
+            {STICKER_PRESETS.map(p => (
+              <button key={p} onClick={()=>addSticker(p)} className="text-xs rounded-full border px-3 py-1 bg-white hover:bg-gray-50">+ {p}</button>
+            ))}
+          </div>
+          <div className="flex gap-2 mt-2">
+            <input value={customSticker} onChange={(e)=>setCustomSticker(e.target.value)} placeholder="Custom sticker" className="flex-1 rounded-xl border p-2"/>
+            <button onClick={()=>addSticker(customSticker)} className="rounded-xl border px-3 py-2">Add</button>
+          </div>
+          {stickers.length>0 && (
+            <div className="flex flex-wrap gap-2 mt-2">
+              {stickers.map(s => (
+                <span key={s} className="inline-flex items-center gap-1 rounded-full bg-gray-100 border px-3 py-1 text-xs">
+                  {s}
+                  <button onClick={()=>removeSticker(s)} className="p-0.5 hover:text-red-600"><X className="w-3 h-3"/></button>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Colors */}
+        <div className="grid grid-cols-3 gap-3">
+          <div className="grid gap-2"><label className="text-xs font-medium text-gray-600">Primary</label><input type="color" value={primary} onChange={(e)=>setPrimary(e.target.value)} className="h-10 w-full rounded"/></div>
+          <div className="grid gap-2"><label className="text-xs font-medium text-gray-600">Accent</label><input type="color" value={accent} onChange={(e)=>setAccent(e.target.value)} className="h-10 w-full rounded"/></div>
+          <div className="grid gap-2"><label className="text-xs font-medium text-gray-600">Accent 2</label><input type="color" value={accent2} onChange={(e)=>setAccent2(e.target.value)} className="h-10 w-full rounded"/></div>
+        </div>
+
+        <div className="flex gap-3">
+          <button onClick={()=>{ const dataUrl = canvasRef.current?.toDataURL('image/png'); if (dataUrl) onExport?.(dataUrl); }} className="inline-flex items-center gap-2 rounded-xl bg-black text-white px-4 py-2">
+            <Download className="w-4 h-4"/>Export PNG
+          </button>
+        </div>
+
+        <div className="text-xs text-gray-500 flex items-start gap-2 mt-2">
+          <Wand2 className="w-4 h-4 mt-0.5"/>
+          <span>Upload a background, then add stickers and brands. Special shapes: starburst ($1 STARTS), triangle (SUDDEN DEATH), circle (FLASH SALES). All sticker text is centered inside the shape.</span>
+        </div>
+      </motion.div>
+
+      {/* Preview */}
+      <motion.div initial={{opacity:0}} animate={{opacity:1}} className="grid place-items-center">
+        <div className="w-full max-w-[420px] aspect-[9/16] bg-gray-100 rounded-lg overflow-hidden shadow">
+          <div className="relative w-full h-full">
+            <canvas ref={canvasRef} className="w-full h-full"/>
+            <div className="absolute bottom-3 right-3 text-[10px] text-white/70 flex items-center gap-1">
+              <ImageIcon className="w-3 h-3"/> 9:16 • 1080×1920 PNG export
+            </div>
+          </div>
+        </div>
+      </motion.div>
+    </div>
+  );
+}
+
+/*
+=========================================
+Usage (Seller Hub section)
+=========================================
+<SellerHubMediaThumbnailSection onSaveToMedia={async (pngDataUrl)=>{
+  // Upload to your media store, then attach to the show.
+}}/>
+
+=========================================
+Lightweight Test Cases (run manually in dev)
+=========================================
+import { addUniqueSticker } from './index';
+console.assert(JSON.stringify(addUniqueSticker(['A'], 'A')) === JSON.stringify(['A']), 'dedupe same sticker');
+console.assert(JSON.stringify(addUniqueSticker(['A'], 'b')) === JSON.stringify(['A','B']), 'adds new sticker uppercased');
+console.assert(JSON.stringify(addUniqueSticker([], '   ')) === JSON.stringify([]), 'ignores blank sticker');
+console.assert(addUniqueSticker(Array(12).fill(0).map((_,i)=>'S'+i), 'Z').length === 12, 'respects 12-sticker limit');
+// Additional tests
+console.assert(JSON.stringify(addUniqueSticker(['A'], ' a ')) === JSON.stringify(['A']), 'case-insensitive dedupe with trim');
+console.assert(JSON.stringify(addUniqueSticker([], '$1 STARTS')) === JSON.stringify(['$1 STARTS']), 'allows special preset');
+*/
